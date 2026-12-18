@@ -418,7 +418,7 @@ select {
 .room-code-label { font-size: 0.9rem; color: var(--ink-soft); margin-bottom: 10px; }
 
 .room-code-big {
-  font-size: 5rem;
+  font-size: min(5rem, 17vw);
   color: var(--ink);
   letter-spacing: 0.22em;
   line-height: 1.05;
@@ -570,7 +570,7 @@ select {
 .projector-label { font-size: 1.2rem; color: var(--night-soft); letter-spacing: 0.2em; }
 
 .projector-code {
-  font-size: 10rem;
+  font-size: min(10rem, 14vw);
   color: var(--night-text);
   letter-spacing: 0.18em;
   padding-left: 0.18em;
@@ -641,7 +641,7 @@ select {
 @media (max-width: 760px) {
   .projector-main { flex-direction: column; gap: 32px; }
   .projector-divider { display: none; }
-  .projector-code { font-size: 6rem; }
+  .projector-code { font-size: min(6rem, 19vw); }
 }
 
 /* ===== 학생 대기 화면 ===== */

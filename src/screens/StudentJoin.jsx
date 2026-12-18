@@ -27,7 +27,8 @@ export default function StudentJoin({ initialCode = '', notice = '', onJoined, o
   async function handleJoin() {
     unlockAudio();
     setError('');
-    if (code.length !== 4) { setError('방 코드 4자리를 입력해주세요.'); return; }
+    // 새 방은 5자리, 예전에 만든 방은 4자리
+    if (code.length < 4) { setError('방 코드를 끝까지 입력해주세요.'); return; }
     if (!name.trim()) { setError('이름을 입력해주세요.'); return; }
 
     setLoading(true);
@@ -96,12 +97,12 @@ export default function StudentJoin({ initialCode = '', notice = '', onJoined, o
 
       <div className="form">
         {notice && <p className="error">{notice}</p>}
-        <label>방 코드 (4자리 숫자)</label>
+        <label>방 코드 (숫자)</label>
         <input
           value={code}
-          onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+          onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 5))}
           onKeyDown={e => e.key === 'Enter' && handleJoin()}
-          placeholder="1234"
+          placeholder="12345"
           className="code-input"
           inputMode="numeric"
           autoFocus={!initialCode}

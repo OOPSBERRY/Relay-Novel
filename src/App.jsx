@@ -90,8 +90,8 @@ export default function App() {
         }
       } catch { sessionStorage.removeItem(SESSION_KEY); }
 
-      // QR로 들어온 경우(?code=1234): 방 코드가 채워진 학생 입장 화면으로 바로
-      if (qrCode && /^\d{4}$/.test(qrCode)) {
+      // QR로 들어온 경우(?code=12345): 방 코드가 채워진 학생 입장 화면으로 바로
+      if (qrCode && /^\d{4,5}$/.test(qrCode)) {
         setRoomCode(qrCode);
         setScreen('student-join');
       }
