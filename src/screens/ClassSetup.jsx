@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api } from '../api';
+import { api, errorMessage } from '../api';
 
 export default function ClassSetup({ onEnter, onBack }) {
   const [classCode, setClassCode] = useState('');
@@ -22,8 +22,8 @@ export default function ClassSetup({ onEnter, onBack }) {
         return;
       }
       onEnter(classCode, data.name, data.id, password);
-    } catch {
-      setError('오류가 발생했어요. 다시 시도해주세요.');
+    } catch (err) {
+      setError(errorMessage(err));
       setLoading(false);
     }
   }

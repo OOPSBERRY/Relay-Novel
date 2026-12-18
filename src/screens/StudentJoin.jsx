@@ -35,7 +35,9 @@ export default function StudentJoin({ initialCode = '', notice = '', onJoined, o
       const { data: room, error: roomErr } = await supabase
         .from('rooms').select('*').eq('code', code).single();
 
-      if (roomErr || !room) { setError('방을 찾을 수 없어요. 코드를 다시 확인해주세요.'); setLoading(false); return; }
+      // PGRST116 = 그런 방이 없음. 그 밖의 오류는 방 코드 탓이 아니다
+      if (roomErr && roomErr.code !== 'PGRST116') throw roomErr;
+      if (!room) { setError('방을 찾을 수 없어요. 코드를 다시 확인해주세요.'); setLoading(false); return; }
 
       // 진행 중인 방: 이름으로 기존 플레이어 찾아서 복구
       if (room.status === 'playing') {

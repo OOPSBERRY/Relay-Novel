@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../supabase';
+import { startSync } from '../utils/roomSync';
 
 export default function StudentWait({ roomCode, myId, myName, onStarted, onRemoved }) {
   const [roomTitle, setRoomTitle] = useState('');
@@ -11,63 +12,75 @@ export default function StudentWait({ roomCode, myId, myName, onStarted, onRemov
 
   useEffect(() => {
     let active = true;
+    let loaded = false;
+    let ids = new Set();
+
+    function showCount(next) {
+      ids = next;
+      setPlayerCount(ids.size);
+    }
+
+    // 내 자리 확인: 모둠이 정해졌으면 그 방으로, 선생님이 내보냈으면 입장 화면으로
+    async function checkMe(status) {
+      const { data: me, error } = await supabase
+        .from('players').select('room_code').eq('id', myId).maybeSingle();
+      if (!active) return 'stop';
+      if (error) return 'error';
+      if (me && me.room_code !== roomCode) { onStartedRef.current(me.room_code); return 'stop'; }
+      if (!me && status === 'waiting') { onRemovedRef.current?.(); return 'stop'; }
+      return 'same';
+    }
 
     async function check() {
-      const { data: room } = await supabase
-        .from('rooms').select('status, title').eq('code', roomCode).single();
-      if (!active) return;
-      if (room?.title) setRoomTitle(room.title);
-      if (room?.status === 'playing') {
-        onStartedRef.current(roomCode);
-      } else if (room?.status === 'group_monitoring') {
-        await findAndJoinGroupRoom();
-      } else if (room?.status === 'waiting') {
-        // 선생님이 대기실에서 내보냈는지 확인
-        const { data: me, error } = await supabase
-          .from('players').select('id').eq('id', myId).maybeSingle();
-        if (!active) return;
-        if (!error && !me) { onRemovedRef.current?.(); return; }
-      }
+      const { data: room, error } = await supabase.from('rooms')
+        .select(`${loaded ? '' : 'title,'}status,players(id)`).eq('code', roomCode).single();
+      if (!active) return 'stop';
+      if (error) return 'error';
+      if (!loaded) { loaded = true; setRoomTitle(room.title); }
+      if (room.status === 'playing') { onStartedRef.current(roomCode); return 'stop'; }
 
-      const { count } = await supabase
-        .from('players').select('*', { count: 'exact', head: true }).eq('room_code', roomCode);
-      if (active) setPlayerCount(count || 0);
+      const next = new Set(room.players.map(p => p.id));
+      const changed = next.size !== ids.size || [...next].some(id => !ids.has(id));
+      showCount(next);
+      if (room.status === 'group_monitoring' || !next.has(myId)) {
+        const result = await checkMe(room.status);
+        if (result !== 'same') return result;
+      }
+      return changed ? 'changed' : 'same';
     }
 
-    async function findAndJoinGroupRoom() {
-      const { data } = await supabase
-        .from('players').select('room_code').eq('id', myId).single();
-      if (!active) return;
-      if (data?.room_code && data.room_code !== roomCode) {
-        onStartedRef.current(data.room_code);
-      }
-    }
-
-    check();
-    const poll = setInterval(check, 2000);
-
-    const channel = supabase.channel('student-wait-' + roomCode)
-      .on('postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `code=eq.${roomCode}` },
-        async ({ new: r }) => {
-          if (!active) return;
-          if (r.status === 'playing') {
-            onStartedRef.current(roomCode);
-          } else if (r.status === 'group_monitoring') {
-            await findAndJoinGroupRoom();
-          }
-        }
-      )
-      .on('postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'players', filter: `room_code=eq.${roomCode}` },
-        () => { if (active) setPlayerCount(prev => prev + 1); }
-      )
-      .subscribe();
+    const sync = startSync({
+      channelName: 'student-wait-' + roomCode,
+      check,
+      listen: (channel, onEvent) => channel
+        .on('postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `code=eq.${roomCode}` },
+          ({ new: r }) => {
+            if (!active) return;
+            onEvent();
+            if (r.status === 'playing') onStartedRef.current(roomCode);
+            else if (r.status === 'group_monitoring') sync.refresh();
+          })
+        .on('postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'players', filter: `room_code=eq.${roomCode}` },
+          ({ new: p }) => {
+            if (!active) return;
+            onEvent();
+            showCount(new Set(ids).add(p.id));
+          })
+        // 삭제 알림에는 학생 번호만 들어 있어서 방으로 거를 수 없다 → 우리 방 학생일 때만 확인
+        .on('postgres_changes',
+          { event: 'DELETE', schema: 'public', table: 'players' },
+          ({ old: p }) => {
+            if (!active || !ids.has(p.id)) return;
+            onEvent();
+            sync.refresh();
+          }),
+    });
 
     return () => {
       active = false;
-      clearInterval(poll);
-      supabase.removeChannel(channel);
+      sync.stop();
     };
   }, [roomCode, myId]);
 

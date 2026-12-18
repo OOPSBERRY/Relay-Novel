@@ -1,11 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../supabase';
+import { startSync } from '../utils/roomSync';
 import ProjectorMode from './ProjectorMode';
 import { api, errorMessage } from '../api';
 
 export default function TeacherWait({ roomCode, teacherPassword, onStarted, onGroupStarted, onBack }) {
   const [players, setPlayers] = useState([]);
   const [roomData, setRoomData] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const syncRef = useRef(null);
   const [starting, setStarting] = useState(false);
   const [projector, setProjector] = useState(false);
   const [groupCount, setGroupCount] = useState(4);
@@ -17,49 +20,58 @@ export default function TeacherWait({ roomCode, teacherPassword, onStarted, onGr
 
   useEffect(() => {
     let active = true;
+    let loaded = false;
+    let known = '';   // 마지막으로 확인한 학생 목록 (바뀌었는지 비교용)
 
-    async function fetchAll() {
-      const { data: room } = await supabase.from('rooms').select('*').eq('code', roomCode).single();
-      if (!active) return;
-      if (room) {
-        setRoomData(room);
-        if (room.status === 'playing') { onStartedRef.current(); return; }
-        if (room.status === 'group_monitoring') {
-          onGroupStartedRef.current(room.player_order || []);
-          return;
-        }
-      }
-      const { data: pList } = await supabase.from('players').select('*').eq('room_code', roomCode);
-      if (active) setPlayers(pList || []);
+    // 시작됐으면 다음 화면으로 넘기고 true
+    function moveOn(room) {
+      if (room.status === 'playing') { onStartedRef.current(); return true; }
+      if (room.status === 'group_monitoring') { onGroupStartedRef.current(room.player_order || []); return true; }
+      return false;
     }
 
-    fetchAll();
-    const poll = setInterval(fetchAll, 2000);
+    // 방 정보는 처음 한 번만 다 받고, 그다음엔 상태와 학생 이름만 확인한다
+    async function check() {
+      const { data: room, error } = await supabase.from('rooms')
+        .select(`${loaded ? '' : 'title,hint,max_sentences,class_code,'}status,player_order,players(id,name)`)
+        .eq('code', roomCode).single();
+      if (!active) return 'stop';
+      if (error) { setLoadError(error); return 'error'; }
+      setLoadError(null);
+      if (!loaded) { loaded = true; setRoomData(room); }
+      if (moveOn(room)) return 'stop';
 
-    const channel = supabase.channel('teacher-wait-' + roomCode)
-      .on('postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `code=eq.${roomCode}` },
-        ({ new: room }) => {
-          if (!active) return;
-          setRoomData(room);
-          if (room.status === 'playing') onStartedRef.current();
-          if (room.status === 'group_monitoring') {
-            onGroupStartedRef.current(room.player_order || []);
-          }
-        }
-      )
-      .on('postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'players', filter: `room_code=eq.${roomCode}` },
-        ({ new: player }) => {
-          if (active) setPlayers(prev => prev.some(p => p.id === player.id) ? prev : [...prev, player]);
-        }
-      )
-      .subscribe();
+      const ids = room.players.map(p => p.id).sort().join();
+      if (ids === known) return 'same';
+      known = ids;
+      setPlayers(room.players);
+      return 'changed';
+    }
+
+    const sync = startSync({
+      channelName: 'teacher-wait-' + roomCode,
+      check,
+      listen: (channel, onEvent) => channel
+        .on('postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `code=eq.${roomCode}` },
+          ({ new: room }) => {
+            if (!active) return;
+            onEvent();
+            moveOn(room);
+          })
+        .on('postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'players', filter: `room_code=eq.${roomCode}` },
+          ({ new: player }) => {
+            if (!active) return;
+            onEvent();
+            setPlayers(prev => prev.some(p => p.id === player.id) ? prev : [...prev, player]);
+          }),
+    });
+    syncRef.current = sync;
 
     return () => {
       active = false;
-      clearInterval(poll);
-      supabase.removeChannel(channel);
+      sync.stop();
     };
   }, [roomCode]);
 
@@ -82,6 +94,7 @@ export default function TeacherWait({ roomCode, teacherPassword, onStarted, onGr
     setStarting(true);
     try {
       await api.startSingle(roomCode, teacherPassword);
+      syncRef.current?.refresh();
     } catch (err) {
       alert(errorMessage(err, '시작하지 못했어요. 다시 시도해주세요.'));
       setStarting(false);
@@ -93,6 +106,7 @@ export default function TeacherWait({ roomCode, teacherPassword, onStarted, onGr
     setStarting(true);
     try {
       await api.startGroups(roomCode, teacherPassword, effectiveGroupCount);
+      syncRef.current?.refresh();
     } catch (err) {
       alert(errorMessage(err, '모둠을 만들지 못했어요. 다시 시도해주세요.'));
       setStarting(false);
@@ -117,6 +131,8 @@ export default function TeacherWait({ roomCode, teacherPassword, onStarted, onGr
         <button className="btn btn-projector" onClick={() => setProjector(true)}>
           <span>QR 코드 크게 띄우기</span> <span className="btn-sub">학생들에게 보여주세요 →</span>
         </button>
+
+        {loadError && <p className="error">{errorMessage(loadError, '연결이 잘 안 돼요. 다시 연결하고 있어요...')}</p>}
 
         {roomData && (
           <div className="card">

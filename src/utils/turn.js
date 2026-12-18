@@ -84,12 +84,13 @@ export async function advanceTurn(roomCode, expectedStartedAt, action) {
 }
 
 // 시간이 다 되면 delayMs 뒤에 자동으로 패스. 여러 화면이 동시에 불러도 한 번만 넘어간다.
-export function useAutoSkip(roomCode, room, timeLeft, delayMs) {
+// onDone: 넘긴 뒤 화면을 바로 새로 맞추는 함수
+export function useAutoSkip(roomCode, room, timeLeft, delayMs, onDone) {
   const expired = timeLeft === 0;
   const startedAt = room?.turn_started_at;
   useEffect(() => {
     if (!expired || !startedAt || room?.status !== 'playing' || delayMs == null) return;
-    const id = setTimeout(() => advanceTurn(roomCode, startedAt, { type: 'skip' }), delayMs);
+    const id = setTimeout(() => advanceTurn(roomCode, startedAt, { type: 'skip' }).then(onDone), delayMs);
     return () => clearTimeout(id);
-  }, [expired, startedAt, room?.status, roomCode, delayMs]);
+  }, [expired, startedAt, room?.status, roomCode, delayMs, onDone]);
 }

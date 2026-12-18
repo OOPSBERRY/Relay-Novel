@@ -1,61 +1,17 @@
 import { useState, useEffect, useRef } from 'react';
-import { supabase } from '../supabase';
 import { containsProfanity } from '../utils/profanity';
 import { getTurnInfo, useTimeLeft, useAutoSkip, advanceTurn } from '../utils/turn';
+import { useRoomStory } from '../utils/roomSync';
+import { errorMessage } from '../api';
 import { notifyMyTurn, unlockAudio } from '../utils/turnAlert';
 
 export default function StudentWrite({ roomCode, myId, myName, onFinished }) {
-  const [room, setRoom] = useState(null);
-  const [sentences, setSentences] = useState([]);
+  const { room, sentences, loadError, refresh } = useRoomStory(roomCode, 'student-write', onFinished);
   const [text, setText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [profanityError, setProfanityError] = useState(false);
   const [turnMissed, setTurnMissed] = useState(false);
   const [submitError, setSubmitError] = useState(false);
-
-  const onFinishedRef = useRef(onFinished);
-  useEffect(() => { onFinishedRef.current = onFinished; }, [onFinished]);
-
-  useEffect(() => {
-    let active = true;
-
-    async function fetchAll() {
-      const { data: r } = await supabase.from('rooms').select('*').eq('code', roomCode).single();
-      if (!active) return;
-      if (r) {
-        setRoom(r);
-        if (r.status === 'finished') { onFinishedRef.current(); return; }
-      }
-      const { data: s } = await supabase.from('sentences').select('*').eq('room_code', roomCode).order('order_index');
-      if (active) setSentences(s || []);
-    }
-
-    fetchAll();
-    const poll = setInterval(fetchAll, 2000);
-
-    const channel = supabase.channel('student-write-' + roomCode)
-      .on('postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `code=eq.${roomCode}` },
-        ({ new: r }) => {
-          if (!active) return;
-          setRoom(r);
-          if (r.status === 'finished') onFinishedRef.current();
-        }
-      )
-      .on('postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'sentences', filter: `room_code=eq.${roomCode}` },
-        ({ new: s }) => {
-          if (active) setSentences(prev => prev.some(p => p.id === s.id) ? prev : [...prev, s].sort((a, b) => a.order_index - b.order_index));
-        }
-      )
-      .subscribe();
-
-    return () => {
-      active = false;
-      clearInterval(poll);
-      supabase.removeChannel(channel);
-    };
-  }, [roomCode]);
 
   const timeLeft = useTimeLeft(room);
 
@@ -69,7 +25,7 @@ export default function StudentWrite({ roomCode, myId, myName, onFinished }) {
   // 시간 초과 → 자동 패스. 내 차례면 3초 뒤, 다른 학생 화면은 혹시 몰라 6초 뒤 대신 넘겨준다.
   // (여러 화면이 동시에 시도해도 advanceTurn이 한 번만 넘김)
   const turnInfo = room ? getTurnInfo(room, sentences) : null;
-  useAutoSkip(roomCode, room, timeLeft, turnInfo ? (turnInfo.currentId === myId ? 3000 : 6000) : null);
+  useAutoSkip(roomCode, room, timeLeft, turnInfo ? (turnInfo.currentId === myId ? 3000 : 6000) : null, refresh);
 
   // 내 차례가 되면 알림 (진동 + 소리), 내 차례인 동안 탭 제목도 바꿔 둔다
   const myTurnNow = !!turnInfo && room?.status === 'playing' && turnInfo.currentId === myId;
@@ -105,6 +61,7 @@ export default function StudentWrite({ roomCode, myId, myName, onFinished }) {
       const result = await advanceTurn(roomCode, room.turn_started_at, {
         type: 'submit', playerId: myId, playerName: myName, text: text.trim(),
       });
+      refresh();
       if (result.ok) {
         setText('');
       } else if (result.reason === 'turn-changed' || result.reason === 'not-playing') {
@@ -117,7 +74,7 @@ export default function StudentWrite({ roomCode, myId, myName, onFinished }) {
     }
   }
 
-  if (!room) return <div className="screen screen-center"><p className="muted">불러오는 중...</p></div>;
+  if (!room) return <div className="screen screen-center"><p className="muted">{loadError ? errorMessage(loadError, '연결이 잘 안 돼요. 다시 연결하고 있어요...') : '불러오는 중...'}</p></div>;
 
   const { playerCount, currentIdx, currentId: currentPlayerId, currentName: currentPlayerName, progress, total } = turnInfo;
   const isMyTurn = currentPlayerId === myId;

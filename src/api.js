@@ -3,6 +3,7 @@
 import { supabase } from './supabase';
 
 const MESSAGES = {
+  exceed_egress_quota: '이번 달 사용량이 다 차서 릴레이 서재가 잠시 쉬고 있어요. 다시 시도해도 열리지 않으니 나중에 들어와 주세요.',
   TITLE_REQUIRED: '소설 제목을 입력해주세요.',
   PASSWORD_TOO_SHORT: '교사 비밀번호를 4자리 이상 입력해주세요.',
   BAD_SETTINGS: '설정값을 다시 확인해주세요.',

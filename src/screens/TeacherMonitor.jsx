@@ -1,59 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
-import { supabase } from '../supabase';
 import { getTurnInfo, useTimeLeft, advanceTurn } from '../utils/turn';
+import { useRoomStory } from '../utils/roomSync';
 import { api, errorMessage } from '../api';
 import ProjectorMode from './ProjectorMode';
 
 export default function TeacherMonitor({ roomCode, teacherPassword, onFinished, onBack }) {
-  const [room, setRoom] = useState(null);
-  const [sentences, setSentences] = useState([]);
+  const { room, sentences, loadError, refresh } = useRoomStory(roomCode, 'teacher-monitor', onFinished);
   const [ending, setEnding] = useState(false);
   const [projector, setProjector] = useState(false);
   const [autoSkipCount, setAutoSkipCount] = useState(null);
   const skipping = useRef(false);
-  const onFinishedRef = useRef(onFinished);
-  useEffect(() => { onFinishedRef.current = onFinished; }, [onFinished]);
-
-  useEffect(() => {
-    let active = true;
-
-    async function fetchAll() {
-      const { data: r } = await supabase.from('rooms').select('*').eq('code', roomCode).single();
-      if (!active) return;
-      if (r) {
-        setRoom(r);
-        if (r.status === 'finished') { onFinishedRef.current(); return; }
-      }
-      const { data: s } = await supabase.from('sentences').select('*').eq('room_code', roomCode).order('order_index');
-      if (active) setSentences(s || []);
-    }
-
-    fetchAll();
-    const poll = setInterval(fetchAll, 2000);
-
-    const channel = supabase.channel('teacher-monitor-' + roomCode)
-      .on('postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `code=eq.${roomCode}` },
-        ({ new: r }) => {
-          if (!active) return;
-          setRoom(r);
-          if (r.status === 'finished') onFinishedRef.current();
-        }
-      )
-      .on('postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'sentences', filter: `room_code=eq.${roomCode}` },
-        ({ new: s }) => {
-          if (active) setSentences(prev => prev.some(p => p.id === s.id) ? prev : [...prev, s].sort((a, b) => a.order_index - b.order_index));
-        }
-      )
-      .subscribe();
-
-    return () => {
-      active = false;
-      clearInterval(poll);
-      supabase.removeChannel(channel);
-    };
-  }, [roomCode]);
 
   const timeLeft = useTimeLeft(room);
   const turnInfo = room ? getTurnInfo(room, sentences) : null;
@@ -80,6 +36,7 @@ export default function TeacherMonitor({ roomCode, teacherPassword, onFinished, 
     setEnding(true);
     try {
       await api.endRoom(roomCode, teacherPassword);
+      refresh();
     } catch (err) {
       alert(errorMessage(err, '이야기를 끝내지 못했어요. 다시 시도해주세요.'));
       setEnding(false);
@@ -93,6 +50,7 @@ export default function TeacherMonitor({ roomCode, teacherPassword, onFinished, 
     const result = await advanceTurn(roomCode, room.turn_started_at, { type: 'skip', force, password: teacherPassword });
     if (result.reason === 'forbidden') alert('교사 비밀번호가 맞지 않아요. 처음 화면에서 다시 들어와 주세요.');
     skipping.current = false;
+    refresh();
   }
 
   // 자리를 비운 학생 등: 시간과 상관없이 교사가 차례를 넘긴다
@@ -102,7 +60,7 @@ export default function TeacherMonitor({ roomCode, teacherPassword, onFinished, 
     handleSkip({ force: true });
   }
 
-  if (!room) return <div className="screen screen-center"><p className="muted">불러오는 중...</p></div>;
+  if (!room) return <div className="screen screen-center"><p className="muted">{loadError ? errorMessage(loadError, '연결이 잘 안 돼요. 다시 연결하고 있어요...') : '불러오는 중...'}</p></div>;
 
   const { currentIdx, currentName, progress, total } = turnInfo;
   const isTimeUp = timeLeft !== null && timeLeft <= 0;

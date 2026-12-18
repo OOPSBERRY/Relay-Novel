@@ -1,61 +1,22 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { supabase } from '../supabase';
 import ReadAloudMode from './ReadAloudMode';
 import ProjectorMode from './ProjectorMode';
 import { getTurnInfo, useTimeLeft, useAutoSkip, advanceTurn } from '../utils/turn';
-import { api } from '../api';
+import { useRoomStory } from '../utils/roomSync';
+import { api, errorMessage } from '../api';
 
 function GroupCard({ groupIndex, roomCode, teacherPassword, onReadAloud, onViewStory }) {
-  const [room, setRoom] = useState(null);
-  const [sentences, setSentences] = useState([]);
-
-  useEffect(() => {
-    let active = true;
-
-    async function fetchData() {
-      const { data: r } = await supabase.from('rooms').select('*').eq('code', roomCode).single();
-      if (!active) return;
-      if (r) setRoom(r);
-
-      const { data: s } = await supabase
-        .from('sentences').select('*')
-        .eq('room_code', roomCode)
-        .order('order_index');
-      if (active) setSentences(s || []);
-    }
-
-    fetchData();
-    const poll = setInterval(fetchData, 1500);
-
-    const channel = supabase.channel(`group-card-${roomCode}`)
-      .on('postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `code=eq.${roomCode}` },
-        ({ new: r }) => { if (active) setRoom(r); }
-      )
-      .on('postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'sentences', filter: `room_code=eq.${roomCode}` },
-        ({ new: s }) => {
-          if (active)
-            setSentences(prev => prev.some(p => p.id === s.id) ? prev : [...prev, s].sort((a, b) => a.order_index - b.order_index));
-        }
-      )
-      .subscribe();
-
-    return () => {
-      active = false;
-      clearInterval(poll);
-      supabase.removeChannel(channel);
-    };
-  }, [roomCode]);
+  const { room, sentences, loadError, refresh } = useRoomStory(roomCode, 'group-card');
 
   // 모둠 화면에서도 시간 초과 시 자동 패스 (학생 화면이 꺼져 있어도 진행되도록)
   const timeLeft = useTimeLeft(room);
-  useAutoSkip(roomCode, room, timeLeft, 3000);
+  useAutoSkip(roomCode, room, timeLeft, 3000, refresh);
 
   if (!room) {
     return (
       <div className="group-card group-card-loading">
-        <p className="muted">{groupIndex}모둠 불러오는 중...</p>
+        <p className="muted">{loadError ? errorMessage(loadError, `${groupIndex}모둠 다시 연결하고 있어요...`) : `${groupIndex}모둠 불러오는 중...`}</p>
       </div>
     );
   }
@@ -124,7 +85,7 @@ function GroupCard({ groupIndex, roomCode, teacherPassword, onReadAloud, onViewS
                 className="btn btn-ghost btn-sm"
                 onClick={() => {
                   if (!window.confirm(`${groupIndex}모둠 ${currentName} 학생의 차례를 패스하고 다음 사람으로 넘길까요?`)) return;
-                  advanceTurn(roomCode, room.turn_started_at, { type: 'skip', force: true, password: teacherPassword });
+                  advanceTurn(roomCode, room.turn_started_at, { type: 'skip', force: true, password: teacherPassword }).then(refresh);
                 }}
               >
                 차례 넘기기
@@ -136,6 +97,7 @@ function GroupCard({ groupIndex, roomCode, teacherPassword, onReadAloud, onViewS
                 if (!window.confirm(`${groupIndex}모둠 이야기를 여기서 완성할까요?\n완성하면 더 이상 이어 쓸 수 없어요.`)) return;
                 try {
                   await api.endRoom(roomCode, teacherPassword);
+                  refresh();
                 } catch {
                   alert('이야기를 완성하지 못했어요. 다시 시도해주세요.');
                 }
